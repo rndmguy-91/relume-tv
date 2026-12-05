@@ -5,6 +5,7 @@ package bridgepro
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -144,21 +145,32 @@ func newHTTPClient(certSHA256 string, skipVerify bool) *http.Client {
 		}
 	}
 	return &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		Timeout:       10 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: tlsCfg},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
 // FetchLeafFingerprint connects (without verification) and returns the SHA-256 hex
 // of the leaf certificate — for the initial pinning in the setup flow.
 func FetchLeafFingerprint(host string) (string, error) {
-	conn, err := tls.DialWithDialer(
-		&net.Dialer{Timeout: 8 * time.Second},
-		"tcp", host+":443",
-		&tls.Config{InsecureSkipVerify: true}, //nolint:gosec // we pin the fingerprint, not the chain
-	)
+	return FetchLeafFingerprintContext(context.Background(), host)
+}
+
+// FetchLeafFingerprintContext is the cancellable initial certificate fetch.
+func FetchLeafFingerprintContext(ctx context.Context, host string) (string, error) {
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 8 * time.Second},
+		Config:    &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // candidate is pinned before pairing
+	}
+	raw, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, "443"))
 	if err != nil {
 		return "", fmt.Errorf("tls connection to %s: %w", host, err)
+	}
+	conn, ok := raw.(*tls.Conn)
+	if !ok {
+		_ = raw.Close()
+		return "", fmt.Errorf("expected a TLS connection")
 	}
 	defer func() { _ = conn.Close() }()
 	certs := conn.ConnectionState().PeerCertificates
@@ -179,15 +191,31 @@ type PairResult struct {
 // the app key and clientkey (DTLS PSK). httpClient must already be configured
 // correctly (pinning/skip-verify).
 func Pair(httpClient *http.Client, host, deviceType string) (*PairResult, error) {
+	return PairContext(context.Background(), httpClient, host, deviceType)
+}
+
+// ErrLinkButtonNotPressed is the only pairing error that a repair should retry.
+var ErrLinkButtonNotPressed = errors.New("link button not pressed")
+
+// PairContext performs the pairing request with cancellation and a deadline.
+func PairContext(ctx context.Context, httpClient *http.Client, host, deviceType string) (*PairResult, error) {
 	body, _ := json.Marshal(map[string]any{
 		"devicetype":        deviceType,
 		"generateclientkey": true,
 	})
-	resp, err := httpClient.Post("https://"+host+"/api", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/api", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("pairing request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("pairing request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("pairing response: status %d", resp.StatusCode)
+	}
 
 	var out []struct {
 		Success *struct {
@@ -195,16 +223,20 @@ func Pair(httpClient *http.Client, host, deviceType string) (*PairResult, error)
 			ClientKey string `json:"clientkey"`
 		} `json:"success"`
 		Error *struct {
+			Type        int    `json:"type"`
 			Description string `json:"description"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&out); err != nil {
 		return nil, fmt.Errorf("parse pairing response: %w", err)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("empty pairing response")
 	}
 	if out[0].Error != nil {
+		if out[0].Error.Type == 101 {
+			return nil, ErrLinkButtonNotPressed
+		}
 		return nil, fmt.Errorf("bridge: %s", out[0].Error.Description)
 	}
 	if out[0].Success == nil {
@@ -215,7 +247,14 @@ func Pair(httpClient *http.Client, host, deviceType string) (*PairResult, error)
 
 // get performs an authenticated CLIP v2 GET and decodes the response.
 func (c *Client) get(path string, v any) error {
-	req, _ := http.NewRequest(http.MethodGet, "https://"+c.host+path, nil)
+	return c.getContext(context.Background(), path, v)
+}
+
+func (c *Client) getContext(ctx context.Context, path string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+c.host+path, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set(appKeyHeader, c.appKey)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

@@ -53,7 +53,8 @@ All repo content is English.
 ## deployment
 - Same L2 as the TV → `network_mode: host`. Image runs AS ROOT (ship.yaml allow): :80 and root-owned
   /data volumes of existing installs; `:nonroot` breaks every install.
-- Web UI :33100, no auth, read-only. State `/data/relume-tv.json` holds the Pro appKey/clientkey and
+- Web UI :33100, no auth, trusted LAN. Explicit bridge repair actions require same-origin JSON through
+  an IP-addressed UI (or localhost); do not remove these guards. State `/data/relume-tv.json` holds the Pro appKey/clientkey and
   TV tokens: gitignored, never commit.
 - Gate: `ship check` ([ship](https://github.com/trick77/ship), `ship.yaml`; `ship` is the `ship()` from ship's README). `ship hooks` once per clone: pre-push runs it. CI on every pull request (by hand: `gh workflow run CI --ref <branch>`); release by hand only: `gh workflow run Release -f
   bump=patch` (plain tag, amd64+arm64 image to ghcr.io).

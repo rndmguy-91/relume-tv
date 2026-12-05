@@ -125,8 +125,8 @@ no authentication, so under `network_mode: host` it is reachable by anyone on th
 - **Embedded, no toolchain.** Static HTML/CSS/JS in `ui/`, copied into `backend/web/dist` by
   `make ui` and compiled into the binary via `go:embed`. No npm/Node/framework.
 - **Read-mostly.** The UI reads live state through a `webui.StateSource` adapter
-  (`backend/cmd/relume-tv/uisource.go`) — the TV- and Pro-facing control paths are never modified. The only
-  action is a test flash.
+  (`backend/cmd/relume-tv/uisource.go`). An explicit bridge-repair transaction can
+  replace the Pro pairing and hot-load the light provider after validation.
 - **State delivery.** `GET /api/state` returns a JSON snapshot; `GET /api/events` is a
   Server-Sent Events stream pushing snapshot updates plus a live log tail. The log tail is
   captured non-invasively by teeing the existing `slog` logger into the hub
@@ -135,9 +135,20 @@ no authentication, so under `network_mode: host` it is reachable by anyone on th
   (asserted by a test).
 - **No authentication** — with `network_mode: host` the port is reachable on the LAN, so the UI
   assumes a trusted network. A bind/serve failure is logged but never takes down the headless service.
-- **CSRF guard on the action.** The flash POST rejects requests whose `Origin` does not match the
-  server (browsers always send it cross-origin), closing the browser/DNS-rebinding path. A missing
-  `Origin` (curl / direct LAN access) is allowed — that path is already within the trusted-LAN model.
+- **Bridge repair.** `GET /api/bridge/repair` returns non-secret job status;
+  `POST /api/bridge/repair` starts a single 90-second job with an optional `host`;
+  `POST /api/bridge/repair/cancel` cancels the exact job `id`. The browser polls only
+  while the dialog is open. The dialog lives outside the frequently rebuilt dashboard.
+- **CSRF guard on repair actions.** Both POSTs require same-origin JSON and an
+  IP-addressed UI (or localhost), rejecting form posts, absent/null/cross-origin
+  `Origin`, foreign `Sec-Fetch-Site` and DNS rebinding hosts. This is not authentication.
+- **Transactional repair.** Direct private IPv4 input bypasses mDNS. The candidate
+  certificate is pinned before any pairing POST; model/bridge identity is checked
+  without sending old credentials. After the physical link-button authorization,
+  the new credentials are checked against the bridge resource. A compare-and-swap
+  config write commits pairing and provider together. Disk failure, cancellation,
+  or a concurrent watcher update preserves the current local pairing. The watcher
+  uses the same compare-and-swap path so it cannot overwrite a completed repair.
 
 ## Identity invariants
 

@@ -304,6 +304,27 @@ func (c *Config) SetPro(p *BridgePro) error {
 	return c.save()
 }
 
+// ReplacePro commits a validated pairing only if the pairing it was based on is
+// still current. A failed disk write restores the previous in-memory pairing.
+// apply runs under the same lock so a watcher cannot install an older provider
+// after a manual repair. It must not call back into Config.
+func (c *Config) ReplacePro(expected, next *BridgePro, apply func()) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Pro != expected {
+		return false, nil
+	}
+	c.Pro = next
+	if err := c.save(); err != nil {
+		c.Pro = expected
+		return false, err
+	}
+	if apply != nil {
+		apply()
+	}
+	return true, nil
+}
+
 // LoadEntConfigID returns the persisted relume-tv entertainment_configuration id (empty
 // if none). The streamer uses it as the first candidate to reuse across restarts.
 func (c *Config) LoadEntConfigID() string {

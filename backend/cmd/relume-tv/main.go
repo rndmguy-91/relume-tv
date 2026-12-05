@@ -31,6 +31,7 @@ import (
 	"github.com/trick77/relume-tv/internal/entertainment"
 	"github.com/trick77/relume-tv/internal/mdns"
 	"github.com/trick77/relume-tv/internal/netutil"
+	"github.com/trick77/relume-tv/internal/repair"
 	"github.com/trick77/relume-tv/internal/ssdp"
 	"github.com/trick77/relume-tv/internal/webui"
 )
@@ -445,8 +446,8 @@ func runServe(opts serveOptions) error {
 		go w.run(ctx)
 	}
 
-	// Web UI (on by default; -ui-port to move it, -headless to disable). Read-only: it
-	// reads live state via the uiSource adapter. A bind/serve failure is logged but
+	// Web UI reads live state and offers an explicit bridge repair transaction.
+	// A bind/serve failure is logged but
 	// never takes down the headless service.
 	if uiPort != 0 {
 		bridgeID := cfg.Identity.BridgeID()
@@ -483,6 +484,9 @@ func runServe(opts serveOptions) error {
 		// reachability flip in step 3/5 reaches the browser immediately).
 		setup.setOnChange(func() { uiHub.SetSnapshot(webui.BuildSnapshot(src)) })
 		uiSrv := webui.NewServer(fmt.Sprintf(":%d", uiPort), uiHub, src, log)
+		uiSrv.SetRepairController(repair.New(ctx, cfg, func(p *config.BridgePro) {
+			clip.SetLightProvider(newProvider(bridgepro.New(p), controlled, liveColors, proStats, log))
+		}))
 		go func() {
 			if err := uiSrv.Run(ctx); err != nil {
 				log.Warn("web ui server stopped", "err", err)

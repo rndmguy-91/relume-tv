@@ -316,12 +316,15 @@ func (w *proWatcher) tick() (reconnected bool) {
 		w.reportReachable(false)
 		return false
 	}
-	if serr := w.cfg.SetPro(updated); serr != nil {
+	replaced, serr := w.cfg.ReplacePro(pro, updated, func() { w.applyProvider(updated) })
+	if serr != nil {
 		w.log.Error("persisting reconnected hue bridge pro", "err", serr)
 		w.reportReachable(false)
 		return false
 	}
-	w.applyProvider(updated)
+	if !replaced {
+		return false // a manual repair or another reconnect already replaced it
+	}
 	w.log.Info("hue bridge pro reconnected", "", updated)
 	// The reconnect found the Pro at a (possibly new DHCP) IP and validated it — this is
 	// exactly the step-5 "Pro back on" signal, including after a power-cycle changed the IP.

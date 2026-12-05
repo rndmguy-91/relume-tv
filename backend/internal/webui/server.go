@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/ship/kit/spa"
 	"github.com/trick77/ship/kit/sse"
 
+	"github.com/trick77/relume-tv/internal/repair"
 	"github.com/trick77/relume-tv/web"
 )
 
@@ -26,12 +27,16 @@ type Server struct {
 	http         *http.Server
 	snapInterval time.Duration
 	assets       fs.FS // nil = the embedded UI; tests swap in an empty one
+	repair       repair.Controller
 }
 
 // NewServer builds the UI server.
 func NewServer(addr string, hub *Hub, src StateSource, log *slog.Logger) *Server {
 	return &Server{addr: addr, hub: hub, src: src, log: log, snapInterval: time.Second}
 }
+
+// SetRepairController enables bridge repair actions before the server starts.
+func (s *Server) SetRepairController(controller repair.Controller) { s.repair = controller }
 
 // runSnapshotLoop periodically publishes a fresh snapshot to the hub so connected
 // dashboards update live (lights, mode, stream health, pairing state). Without
@@ -84,6 +89,9 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/bridge/repair", s.handleRepairStatus)
+	mux.HandleFunc("POST /api/bridge/repair", s.handleRepairStart)
+	mux.HandleFunc("POST /api/bridge/repair/cancel", s.handleRepairCancel)
 	httpx.Health(mux, s.log)
 
 	assets := s.assets

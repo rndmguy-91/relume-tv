@@ -72,6 +72,24 @@ modes.
 State (bridge identity, TV tokens, **Bridge Pro app key + client key**) lives in
 `./data/relume-tv.json`. This file holds secrets.
 
+### Repair an existing Bridge Pro connection
+
+Open the dashboard using relume-tv's local IP address and select **Repair connection**
+under **Hue Bridge Pro**. Check the bridge IP, select **Pair bridge again**, then briefly
+tap the physical link button when asked. The dialog shows progress, a 90-second deadline,
+and a cancel action. It can be reopened while a repair is running.
+
+The repair connects directly to the entered private IPv4 address, so it does not depend
+on mDNS discovery between VLANs. It checks that this is the same Bridge Pro, pins its
+current certificate, and verifies newly issued credentials before saving them. The old
+local pairing is retained on cancellation or failure. TV identity, TV tokens and light
+assignments are preserved. If the lights do not follow afterwards, toggle **Ambilight**
+off and back to **Follow video** on the TV.
+
+The UI still assumes a trusted LAN. Repair actions require same-origin JSON requests
+through an IP-addressed UI (or localhost); they are not available through a DNS hostname.
+See [docs/BRIDGE_REPAIR.md](docs/BRIDGE_REPAIR.md) for development and installation details.
+
 ## Usage
 
 ### Commands

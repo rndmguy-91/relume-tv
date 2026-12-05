@@ -1,6 +1,7 @@
 package bridgepro
 
 import (
+	"context"
 	"fmt"
 	"sort"
 )
@@ -27,10 +28,15 @@ type deviceResource struct {
 // either may be empty if the bridge does not report it). The name comes from the
 // device that owns the bridge resource. Requires the Pro to be reachable.
 func (c *Client) BridgeInfo() (name, bridgeID string, err error) {
+	return c.BridgeInfoContext(context.Background())
+}
+
+// BridgeInfoContext verifies a repaired pairing with cancellable reads.
+func (c *Client) BridgeInfoContext(ctx context.Context) (name, bridgeID string, err error) {
 	var bl struct {
 		Data []bridgeResource `json:"data"`
 	}
-	if err := c.get("/clip/v2/resource/bridge", &bl); err != nil {
+	if err := c.getContext(ctx, "/clip/v2/resource/bridge", &bl); err != nil {
 		return "", "", err
 	}
 	if len(bl.Data) == 0 {
@@ -47,7 +53,7 @@ func (c *Client) BridgeInfo() (name, bridgeID string, err error) {
 	// nilerr: deliberate, see the trailing comment. The name is decoration;
 	// failing the whole lookup over it would lose the bridge id too.
 	//nolint:nilerr // name is best-effort
-	if err := c.get("/clip/v2/resource/device/"+b.Owner.RID, &dl); err != nil {
+	if err := c.getContext(ctx, "/clip/v2/resource/device/"+b.Owner.RID, &dl); err != nil {
 		return "", bridgeID, nil // name is best-effort; keep the id
 	}
 	if len(dl.Data) > 0 {
