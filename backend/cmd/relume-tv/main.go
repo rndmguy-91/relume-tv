@@ -91,6 +91,7 @@ type serveOptions struct {
 	medianThreshold        int
 	headless               bool
 	uiPort                 int
+	uiHostname             string
 	logLevel               string
 	healthcheck            bool
 }
@@ -144,6 +145,7 @@ func parseServeOptions(args []string) (serveOptions, error) {
 	medianThreshold := fs.Int("entertainment-median-threshold", entertainment.DefaultMedianThreshold, "entertainment mode: per-component 'crass' magnitude (of 65535) above which the median filter may suppress a change; smaller changes pass verbatim. Only active when -entertainment-median-window > 1. Tune against the bri_max_jump/col_max_jump debug stats")
 	headless := fs.Bool("headless", false, "disable the web UI (it runs on the predefined port 33100 by default). NOTE: with network_mode: host the UI is otherwise reachable, unauthenticated, by anyone on the LAN")
 	uiPort := fs.Int("ui-port", 0, "override the web UI port (0 = the predefined port 33100). Must differ from -http-port (80). Ignored when -headless is set")
+	uiHostname := fs.String("ui-hostname", "relume-tv.local", "local mDNS browser name for the web UI on the TV HTTP port; empty disables it. Ignored when -headless is set")
 	logLevel := fs.String("log-level", os.Getenv("LOG_LEVEL"), "debug, info, warn or error (default info, or $LOG_LEVEL); an unknown value fails startup. Independent of -debug")
 	healthcheck := fs.Bool("healthcheck", false, "probe the running instance's /healthz on -http-port and exit 0 (healthy) or 1: the container healthcheck (pass the same -http-port as serve)")
 	if err := fs.Parse(args); err != nil {
@@ -170,6 +172,7 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		medianThreshold:        *medianThreshold,
 		headless:               *headless,
 		uiPort:                 *uiPort,
+		uiHostname:             *uiHostname,
 		logLevel:               *logLevel,
 		healthcheck:            *healthcheck,
 	}, nil
@@ -186,6 +189,7 @@ type serveConfig struct {
 	windowRaised      bool          // true if controlledWindow was raised to exceed idle-off
 	activityWindow    time.Duration // cadence of the periodic activity summary
 	uiPort            int           // effective web UI port (0 = disabled)
+	uiHostname        string        // normalized .local browser name (empty = disabled)
 }
 
 // deriveServeConfig validates the serve options and computes the derived settings.
@@ -202,6 +206,14 @@ func deriveServeConfig(opts serveOptions) (serveConfig, error) {
 	uiPort := uiPortFor(opts)
 	if uiPort != 0 && uiPort == opts.httpPort {
 		return serveConfig{}, fmt.Errorf("web UI port %d clashes with -http-port; choose another (e.g. %d)", uiPort, uiDefaultPort)
+	}
+	var uiHostname string
+	if uiPort != 0 {
+		var err error
+		uiHostname, err = mdns.NormalizeUIHostname(opts.uiHostname)
+		if err != nil {
+			return serveConfig{}, err
+		}
 	}
 
 	// Select the idle-off timeout for the active control mode (0 = disabled). In
@@ -235,6 +247,7 @@ func deriveServeConfig(opts serveOptions) (serveConfig, error) {
 		windowRaised:      raised,
 		activityWindow:    activityWindow,
 		uiPort:            uiPort,
+		uiHostname:        uiHostname,
 	}, nil
 }
 
@@ -422,6 +435,7 @@ func runServe(opts serveOptions) error {
 		responder.BurstInterval = opts.discoveryBurstInterval
 	}
 	announcer := mdns.New(cfg.Identity, ip, opts.httpPort, log)
+	announcer.UIHostname = sc.uiHostname
 	announcer.BurstDuration = opts.discoveryBurstDuration
 	announcer.BurstInterval = opts.discoveryBurstInterval
 
@@ -449,6 +463,7 @@ func runServe(opts serveOptions) error {
 	// Web UI reads live state and offers an explicit bridge repair transaction.
 	// A bind/serve failure is logged but
 	// never takes down the headless service.
+	var browserUI http.Handler
 	if uiPort != 0 {
 		bridgeID := cfg.Identity.BridgeID()
 		src := &uiSource{
@@ -484,15 +499,24 @@ func runServe(opts serveOptions) error {
 		// reachability flip in step 3/5 reaches the browser immediately).
 		setup.setOnChange(func() { uiHub.SetSnapshot(webui.BuildSnapshot(src)) })
 		uiSrv := webui.NewServer(fmt.Sprintf(":%d", uiPort), uiHub, src, log)
+		uiSrv.SetLocalHostname(sc.uiHostname)
 		uiSrv.SetRepairController(repair.New(ctx, cfg, func(p *config.BridgePro) {
 			clip.SetLightProvider(newProvider(bridgepro.New(p), controlled, liveColors, proStats, log))
 		}))
+		browserUI = uiSrv.Handler()
 		go func() {
 			if err := uiSrv.Run(ctx); err != nil {
 				log.Warn("web ui server stopped", "err", err)
 			}
 		}()
 		log.Info("web ui enabled", "addr", fmt.Sprintf(":%d", uiPort))
+		if sc.uiHostname != "" {
+			address := sc.uiHostname
+			if opts.httpPort != 80 {
+				address = net.JoinHostPort(address, strconv.Itoa(opts.httpPort))
+			}
+			log.Info("web ui local URL", "url", "http://"+address+"/")
+		}
 	}
 
 	// Summarize the high-frequency Ambilight light-state writes periodically instead
@@ -625,7 +649,7 @@ func runServe(opts serveOptions) error {
 		log.Info("debug mode active: SSDP/HTTP diagnostics + mDNS observer", "tvIP", opts.tvIP)
 	}
 
-	httpSrv := newTVServer(opts.httpPort, tvHandler(clip.Handler(), log))
+	httpSrv := newTVServer(opts.httpPort, tvHandler(webui.LocalAccess(clip.Handler(), browserUI, sc.uiHostname), log))
 
 	// An SSDP failure cancels ctx, which drains the TV server like a signal would.
 	ssdpErr := make(chan error, 1)

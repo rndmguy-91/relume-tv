@@ -4,6 +4,12 @@ The dashboard's **Repair connection** button repeats only the Bridge Pro side of
 pairing. It preserves relume-tv's emulated bridge identity, TV tokens and light
 assignments. It does not factory-reset the physical bridge or re-run TV discovery.
 
+Open **http://relume-tv.local/** after installing the updated build. The original
+IP/port URL remains available. The configured browser name is accepted by the
+repair origin guard, but arbitrary DNS names are not. The .local name uses mDNS
+on the local network; across VLANs, mDNS forwarding and HTTP connectivity are
+required. See the README's local-address section for custom names and disabling it.
+
 ## Flow
 
 1. Use the existing bridge IP or enter its new private IPv4 address.
@@ -88,6 +94,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../dist/relume-tv-li
   `-run 'TestRepair|TestIndex|TestBuiltUIRouting|TestAppJSReferencesEndpoints|TestServer_State'`.
 - Five dialog-controller tests passed with `node --test tests/repair-ui.test.cjs`;
   both UI scripts also passed syntax checks.
+- Local-name tests passed with the race detector: direct mDNS A/ANY answers,
+  unchanged Hue records, hostname validation, alias-only UI routing on port 80,
+  actual UI assets/repair requests through that route, and exact-origin guards.
 - The complete `make test` was attempted. Socket-based TCP/UDP/TLS tests were
   blocked by this workspace's socket-binding restrictions (`operation not permitted`).
   Hardware pairing and browser layout have not been tested here.

@@ -74,7 +74,8 @@ State (bridge identity, TV tokens, **Bridge Pro app key + client key**) lives in
 
 ### Repair an existing Bridge Pro connection
 
-Open the dashboard using relume-tv's local IP address and select **Repair connection**
+Open the dashboard at **http://relume-tv.local/** (or the existing IP/port address)
+and select **Repair connection**
 under **Hue Bridge Pro**. Check the bridge IP, select **Pair bridge again**, then briefly
 tap the physical link button when asked. The dialog shows progress, a 90-second deadline,
 and a cancel action. It can be reopened while a repair is running.
@@ -87,8 +88,26 @@ assignments are preserved. If the lights do not follow afterwards, toggle **Ambi
 off and back to **Follow video** on the TV.
 
 The UI still assumes a trusted LAN. Repair actions require same-origin JSON requests
-through an IP-addressed UI (or localhost); they are not available through a DNS hostname.
+through the configured local name, a local IP address, or localhost. Other DNS names
+are rejected.
 See [docs/BRIDGE_REPAIR.md](docs/BRIDGE_REPAIR.md) for development and installation details.
+
+### Local browser address
+
+With the UI enabled, relume-tv also answers **relume-tv.local** via mDNS/Bonjour.
+Opening **http://relume-tv.local/** serves the UI directly on the existing HTTP port
+(normally 80); no `:33100` suffix is needed. The original `http://<host>:33100` UI
+remains available. Hue discovery and the TV's bridge identity are preserved.
+
+This name works on the local network with mDNS support. Across VLANs, the network
+must forward mDNS between the client and the relume-tv host and permit HTTP access.
+It is a local HTTP address, not a public website or an HTTPS certificate.
+
+Use `-ui-hostname living-room.local` for a different name, or `-ui-hostname ""` to
+disable the alias. `-headless` disables both UI entry points and the browser-name
+advertisement. For multiple instances choose different names; the bundled mDNS
+responder does not automatically rename a colliding alias. If local discovery is
+filtered, keep using the host IP and port 33100 until the network is configured.
 
 ## Usage
 
@@ -115,6 +134,7 @@ See [docs/BRIDGE_REPAIR.md](docs/BRIDGE_REPAIR.md) for development and installat
 - **`-skip-tls-verify`** &nbsp;·&nbsp; default off — Skip Bridge Pro certificate pinning (fallback).
 - **`-headless`** &nbsp;·&nbsp; default off — Disable the web UI. The web UI (setup assistant + live status dashboard) is **on by default** on the predefined port `33100`. ⚠️ **No authentication: with `network_mode: host` the dashboard is reachable by anyone on the LAN out of the box.** Pass `-headless` to turn it off on untrusted networks.
 - **`-ui-port`** &nbsp;·&nbsp; default `33100` — Web UI port. Pass `0` to use the predefined port `33100`, or any other value to override it. Must differ from the HTTP port (80). Ignored when `-headless` is set.
+- **`-ui-hostname`** &nbsp;·&nbsp; default `relume-tv.local` — mDNS browser name; serves the UI on the existing HTTP port (normally 80). A single host label ending in `.local`, or empty to disable. Ignored with `-headless`.
 - **`-debug`** &nbsp;·&nbsp; default off — SSDP/HTTP diagnostics + mDNS observer. Independent of `-log-level`.
 - **`-log-level`** &nbsp;·&nbsp; default `info`, or `$LOG_LEVEL` — `debug`, `info`, `warn` or `error`. An unknown value fails startup.
 - **`-healthcheck`** &nbsp;·&nbsp; — Probe the running instance's `/healthz` on `-http-port` and exit `0` (healthy) or `1`. The image's and compose's healthcheck; pass the same `-http-port` as `serve`.

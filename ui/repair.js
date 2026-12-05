@@ -80,7 +80,7 @@
     });
     if (!response.ok) {
       // Avoid showing arbitrary response bodies (or credentials) in the dialog.
-      if (response.status === 403) throw new Error("Open relume-tv using its local IP address, then try again.");
+      if (response.status === 403) throw new Error("Open relume-tv using its configured local name or local IP address, then try again.");
       if (response.status === 409) throw new Error("Another repair or setup is in progress. Checking its status…");
       if (response.status === 400) throw new Error("Check the bridge IP address. Enter a private IPv4 address without a port or URL.");
       throw new Error("Could not contact relume-tv. Check the connection and try again.");

@@ -117,8 +117,10 @@ re-runs the activation handshake.
 ## Web UI
 
 relume-tv serves a web UI — a guided setup assistant plus a live status dashboard.
-It is **on by default** on the predefined port `33100`; `-ui-port` overrides that with a custom
-port (must differ from the TV-facing `-http-port`), and `-headless` disables it entirely. It has
+It is **on by default** on the predefined port `33100` and at **http://relume-tv.local/**
+on the existing TV-facing HTTP port (normally 80). `-ui-port` overrides the separate UI port
+(must differ from `-http-port`), `-ui-hostname` changes/disables the local browser alias,
+and `-headless` disables both UI entry points and its mDNS browser advertisement. It has
 no authentication, so under `network_mode: host` it is reachable by anyone on the LAN — run
 `-headless` on untrusted networks. Design notes:
 
@@ -140,8 +142,17 @@ no authentication, so under `network_mode: host` it is reachable by anyone on th
   `POST /api/bridge/repair/cancel` cancels the exact job `id`. The browser polls only
   while the dialog is open. The dialog lives outside the frequently rebuilt dashboard.
 - **CSRF guard on repair actions.** Both POSTs require same-origin JSON and an
-  IP-addressed UI (or localhost), rejecting form posts, absent/null/cross-origin
-  `Origin`, foreign `Sec-Fetch-Site` and DNS rebinding hosts. This is not authentication.
+  IP-addressed UI, localhost, or the exact configured local browser name, rejecting
+  form posts, absent/null/cross-origin `Origin`, foreign `Sec-Fetch-Site` and
+  arbitrary DNS hosts. This is not authentication.
+- **Local browser name.** One mDNS responder serves a composite zone: the existing
+  Hue service and serial-number hostname stay unchanged, while an `_http._tcp`
+  service and IPv4 record answer for the configured .local name. No extra responder,
+  periodic re-registration or goodbye packet is introduced. On the TV HTTP port,
+  only requests for the exact browser name and UI-specific paths go to the UI
+  handler. Hue endpoints still go to CLIP v1. The separate UI port is unchanged.
+  The bundled library does not automatically rename hostname conflicts; different
+  instances must use different configured names.
 - **Transactional repair.** Direct private IPv4 input bypasses mDNS. The candidate
   certificate is pinned before any pairing POST; model/bridge identity is checked
   without sending old credentials. After the physical link-button authorization,

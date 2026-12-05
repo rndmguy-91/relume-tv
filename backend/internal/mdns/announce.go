@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/mdns"
+	"github.com/miekg/dns"
 	"github.com/trick77/relume-tv/internal/config"
 	"github.com/trick77/relume-tv/internal/netutil"
 )
@@ -31,6 +32,9 @@ type Announcer struct {
 	advIP string
 	port  int
 	log   *slog.Logger
+	// UIHostname adds a separate browser-friendly .local name without changing
+	// the Hue service identity or its serial-number SRV target. Empty disables it.
+	UIHostname string
 	// BurstDuration enables a diagnostic re-announcement burst after startup.
 	// Defaults to disabled.
 	BurstDuration time.Duration
@@ -71,9 +75,13 @@ func (a *Announcer) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("mdns service: %w", err)
 	}
+	zone, err := a.zone(svc, ip)
+	if err != nil {
+		return err
+	}
 
 	server, err := mdns.NewServer(&mdns.Config{
-		Zone:   svc,
+		Zone:   zone,
 		Iface:  iface,
 		Logger: netutil.MDNSLogger(a.log),
 	})
@@ -86,6 +94,9 @@ func (a *Announcer) Run(ctx context.Context) error {
 	_ = server
 	a.log.Info("mdns: announced as hue bridge",
 		"instance", spec.instance, "host", spec.host+"."+spec.domain, "ip", a.advIP, "port", a.port, "bridgeid", a.id.BridgeID())
+	if a.UIHostname != "" {
+		a.log.Info("mdns: web UI local name enabled", "host", a.UIHostname, "ip", a.advIP)
+	}
 
 	// Register exactly once and keep the responder alive; hashicorp/mdns answers
 	// the TV's active _hue._tcp queries from here on.
@@ -104,6 +115,60 @@ func (a *Announcer) Run(ctx context.Context) error {
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+// NormalizeUIHostname accepts a single DNS host label in the reserved .local
+// domain. No arbitrary DNS name is added to the repair-action origin allowlist.
+func NormalizeUIHostname(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if host == "" {
+		return "", nil
+	}
+	label, ok := strings.CutSuffix(host, ".local")
+	if !ok || len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return "", fmt.Errorf("invalid -ui-hostname %q: use a name such as relume-tv.local, or empty to disable", raw)
+	}
+	for _, c := range label {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return "", fmt.Errorf("invalid -ui-hostname %q: only letters, digits and hyphens before .local are supported", raw)
+		}
+	}
+	return host, nil
+}
+
+type browserZone struct {
+	hue mdns.Zone
+	web *mdns.MDNSService
+}
+
+// Records preserves Hue answers verbatim and independently answers the web name
+// and _http._tcp browse. This uses the existing responder/socket registration.
+func (z *browserZone) Records(q dns.Question) []dns.RR {
+	records := z.hue.Records(q)
+	webQuestion := q
+	webQuestion.Name = strings.ToLower(q.Name)
+	if webQuestion.Name == z.web.HostName && q.Qtype == dns.TypeANY {
+		webQuestion.Qtype = dns.TypeA
+	}
+	return append(records, z.web.Records(webQuestion)...)
+}
+
+func (a *Announcer) zone(hue *mdns.MDNSService, ip net.IP) (mdns.Zone, error) {
+	host, err := NormalizeUIHostname(a.UIHostname)
+	if err != nil {
+		return nil, err
+	}
+	if host == "" {
+		return hue, nil
+	}
+	web, err := mdns.NewMDNSService(
+		escapeLabel("relume-tv-"+strings.ToLower(a.id.Serial)), "_http._tcp", domain,
+		host+".", a.port, []net.IP{ip}, []string{"path=/"},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("mdns web UI service: %w", err)
+	}
+	return &browserZone{hue: hue, web: web}, nil
 }
 
 // newService builds the zone hashicorp/mdns answers from.

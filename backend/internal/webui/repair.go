@@ -23,8 +23,8 @@ func (s *Server) handleRepairStatus(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, s.repair.Status())
 }
 
-// Repair changes credentials. Require same-origin JSON from an IP-addressed UI
-// (or localhost), rejecting form posts, missing/null Origin and DNS rebinding.
+// Repair changes credentials. Require same-origin JSON from a local IP,
+// localhost or the explicitly configured mDNS name, rejecting other DNS hosts.
 // This does not add authentication; the UI still assumes a trusted LAN.
 func (s *Server) repairRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	w.Header().Set("Cache-Control", "no-store")
@@ -36,10 +36,11 @@ func (s *Server) repairRequest(w http.ResponseWriter, r *http.Request, dst any) 
 	validHost := false
 	if origin != nil {
 		ip, ipErr := netip.ParseAddr(origin.Hostname())
-		validHost = origin.Hostname() == "localhost" || (ipErr == nil && (ip.IsPrivate() || ip.IsLoopback()))
+		validHost = origin.Hostname() == "localhost" || (ipErr == nil && (ip.IsPrivate() || ip.IsLoopback())) ||
+			matchesLocalHostname(origin.Hostname(), s.localHostname)
 	}
 	if err != nil || origin == nil || !validHost || origin.Scheme != scheme || !strings.EqualFold(origin.Host, r.Host) || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
-		httpx.WriteError(w, http.StatusForbidden, "open the relume-tv UI using its local IP address to repair the bridge")
+		httpx.WriteError(w, http.StatusForbidden, "open the relume-tv UI using its configured local name or local IP address")
 		return false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {

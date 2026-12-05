@@ -20,14 +20,15 @@ import (
 // Server is the web UI HTTP server. It is separate from the TV-facing clipv1
 // server and runs by default (suppressed by -headless).
 type Server struct {
-	addr         string
-	hub          *Hub
-	src          StateSource
-	log          *slog.Logger
-	http         *http.Server
-	snapInterval time.Duration
-	assets       fs.FS // nil = the embedded UI; tests swap in an empty one
-	repair       repair.Controller
+	addr          string
+	hub           *Hub
+	src           StateSource
+	log           *slog.Logger
+	http          *http.Server
+	snapInterval  time.Duration
+	assets        fs.FS // nil = the embedded UI; tests swap in an empty one
+	repair        repair.Controller
+	localHostname string
 }
 
 // NewServer builds the UI server.
@@ -37,6 +38,10 @@ func NewServer(addr string, hub *Hub, src StateSource, log *slog.Logger) *Server
 
 // SetRepairController enables bridge repair actions before the server starts.
 func (s *Server) SetRepairController(controller repair.Controller) { s.repair = controller }
+
+// SetLocalHostname permits the configured mDNS browser name for same-origin
+// repair actions. The caller validates/normalizes it before starting the server.
+func (s *Server) SetLocalHostname(host string) { s.localHostname = host }
 
 // runSnapshotLoop periodically publishes a fresh snapshot to the hub so connected
 // dashboards update live (lights, mode, stream health, pairing state). Without
