@@ -62,6 +62,8 @@ target; the development Mac must not advertise a second emulated bridge on the L
 
 ## Later installation
 
+For the prepared single-file SSH updater, see [PI_UPDATER.md](PI_UPDATER.md).
+
 The source is stored in the fork. Nothing needs to be installed on the Raspberry
 Pi during development. A local Docker build uses the existing Containerfile:
 

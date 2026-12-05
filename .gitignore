@@ -26,3 +26,7 @@ relume-tv.json
 # The UI copied into the embed dir (make ui); only .gitkeep is tracked.
 backend/web/dist/*
 !backend/web/dist/.gitkeep
+
+# Local Python tooling caches.
+__pycache__/
+*.pyc
